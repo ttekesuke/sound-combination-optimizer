@@ -8,3 +8,4 @@ data/library/*.mp3
 data/library/*.ogg
 data/library/*.flac
 data/library/*.zip
+data/library/cache/

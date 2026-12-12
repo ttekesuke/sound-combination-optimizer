@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -33,9 +35,15 @@ def metadata(path: Path) -> tuple[str, str, int, str, str] | None:
         return None
     note = f"{match.group('note').upper()}{match.group('accidental')}{match.group('octave')}"
     midi = midi_number(match.group("note"), match.group("accidental"), int(match.group("octave")))
-    lowered = stem.lower()
+    if not 0 <= midi <= 127:
+        return None
+    lowered = stem[match.end():].lower()
     dynamic = next((value for value in ("fortissimo", "pianissimo", "mezzo-forte", "mezzo-piano", "forte", "piano") if value in lowered), "mf")
-    technique = next((value for value in ALLOWED_TECHNIQUES if value in lowered), "normal")
+    tokens = [t for t in lowered.strip("_").split("_") if t]
+    # Duration fields such as "very-long" do not identify a playing technique.
+    technique = tokens[-1] if tokens else "normal"
+    if technique not in ALLOWED_TECHNIQUES:
+        return None
     return instrument, note, midi, dynamic, technique
 
 
@@ -64,14 +72,15 @@ def main() -> None:
             source_root = Path(temporary)
         candidates = [p for p in source_root.rglob("*") if p.suffix.lower() in AUDIO_EXTENSIONS]
         rows = []
-        for source in candidates:
+        for source in sorted(candidates):
             parsed = metadata(source)
             if parsed is None:
                 continue
             instrument, note, midi, dynamic, technique = parsed
             if technique not in allowed:
                 continue
-            safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{instrument}_{midi}_{dynamic}_{technique}_{len(rows)}.wav")
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+            safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{instrument}_{midi}_{dynamic}_{technique}_{digest}.wav")
             destination = args.output / safe_name
             if source.suffix.lower() == ".wav":
                 shutil.copy2(source, destination)
@@ -79,10 +88,14 @@ def main() -> None:
                 convert(source, destination)
             rows.append([safe_name, instrument, note, midi, dynamic, technique, "Philharmonia Orchestra"])
 
-    with (args.output / "manifest.csv").open("w", newline="", encoding="utf-8") as output:
+    if not rows:
+        parser.error("No usable samples. Existing manifest preserved.")
+    tmp = args.output / "manifest.csv.tmp"
+    with tmp.open("w", newline="", encoding="utf-8") as output:
         writer = csv.writer(output, lineterminator="\n")
         writer.writerow(["path", "instrument", "note", "midi", "dynamic", "technique", "source"])
         writer.writerows(rows)
+    os.replace(tmp, args.output / "manifest.csv")
     print(f"Imported {len(rows)} usable pitched samples; skipped {len(candidates) - len(rows)} files.")
 
 

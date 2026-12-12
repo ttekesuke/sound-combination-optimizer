@@ -7,7 +7,7 @@ A Julia/Genie + Vue/Vuetify web application for target-based acoustic orchestrat
 - WAV upload from the browser (target audio is the only required user input)
 - 40–240 BPM and quarter/eighth/sixteenth-note grids
 - perceptual log-spectrum, chroma, RMS, centroid, and flatness features
-- sparse non-negative residual pursuit with instrument continuity bias
+- beam search, non-negative least squares, waveform scoring and sustained notes
 - configurable maximum polyphony, sparsity, and continuity
 - server-side sample mixing and downloadable result WAV
 - multi-part MusicXML and OpenSheetMusicDisplay score rendering
@@ -22,7 +22,7 @@ A Julia/Genie + Vue/Vuetify web application for target-based acoustic orchestrat
 docker compose up --build
 ```
 
-Open <http://localhost:8080>. The API is also exposed at <http://localhost:9111/api/health>. On first image build, a tiny synthetic library is generated so the complete flow can be exercised without redistributing third-party samples.
+Open <http://localhost:8080>. The API is also exposed at <http://localhost:9111/api/health>. At startup, a missing or incomplete demo library is generated so the complete flow can be exercised without redistributing third-party samples.
 
 ## Start without Docker
 
@@ -38,11 +38,11 @@ In a second terminal:
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open <http://localhost:5173>.
+Open <http://127.0.0.1:5173>. The Vite proxy uses http://127.0.0.1:9111 by default. Set VITE_API_TARGET in the shell for another API host. Wait for the library count, then try data/library/demo_flute_60.wav.
 
 ## API
 
@@ -54,12 +54,16 @@ Open <http://localhost:5173>.
   "tempo": 120,
   "subdivision": 8,
   "maxVoices": 4,
+  "playersPerInstrument": 1,
+  "beatsPerBar": 4,
+  "beamWidth": 4,
+  "enforceRanges": false,
   "sparsity": 0.025,
   "continuity": 0.04
 }
 ```
 
-The response contains `audioBase64`, `musicXml`, `events`, and a `summary`. Uploads default to 40 MB maximum (`MAX_UPLOAD_MB`).
+The response contains `audioBase64`, `musicXml`, `events`, and a `summary`. Uploads default to 40 MiB and 600 seconds (`MAX_UPLOAD_MB` and `MAX_AUDIO_SECONDS`). The nginx body limit of 55 MiB includes base64 overhead.
 
 ## Sound library
 
@@ -69,7 +73,7 @@ The Philharmonia page says the library is free to use for music, including comme
 
 ## Algorithm and roadmap
 
-The implemented optimizer is a fast, inspectable baseline inspired by target-based computer-assisted orchestration rather than a literal Orchidée clone. See [Algorithm notes](docs/ALGORITHM.md) for the current objective and the planned Pareto/multi-objective stage.
+The implemented optimizer is a fast, inspectable baseline inspired by target-based computer-assisted orchestration rather than a literal Orchidée clone. See [Algorithm notes](docs/ALGORITHM.md) for the objective, known limitations, reproducible benchmarks and Pareto experiment.
 
 ## Structure
 

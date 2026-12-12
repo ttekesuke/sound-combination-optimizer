@@ -22,3 +22,16 @@ jobs:
         with: { version: '1.11' }
       - uses: julia-actions/cache@v2
       - run: julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/bootstrap_demo_library.py && python3 test/test_library.py
+      - run: docker compose up --build -d
+      - run: TEST_URL=http://127.0.0.1:8080 python3 test/http_smoke.py
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down

@@ -59,6 +59,12 @@
                 <v-expansion-panels class="mt-4" variant="accordion">
                   <v-expansion-panel title="探索の詳細設定">
                     <v-expansion-panel-text>
+                      <v-select label="拍子" v-model="beatsPerBar" :items="[2,3,4].map(v => ({ title: v + '/4', value: v }))" density="compact" />
+                      <div class="control-label"><span>探索幅</span><strong>{{ beamWidth }}</strong></div>
+                      <v-slider v-model="beamWidth" :min="1" :max="12" :step="1" hide-details />
+                      <div class="control-label"><span>楽器ごとの人数上限</span><strong>{{ players }}</strong></div>
+                      <v-slider v-model="players" :min="1" :max="8" :step="1" hide-details />
+                      <v-switch v-model="enforceRanges" label="登録済みの楽器音域を適用" density="compact" />
                       <div class="control-label"><span>疎性</span><strong>{{ sparsity.toFixed(3) }}</strong></div>
                       <v-slider v-model="sparsity" :min="0" :max="0.12" :step="0.005" hide-details />
                       <div class="control-label mt-4"><span>音色の連続性</span><strong>{{ continuity.toFixed(3) }}</strong></div>
@@ -82,7 +88,7 @@
               <h2>結果はここに表示されます</h2>
               <p>WAVを選び、テンポと刻みを指定してください。</p>
               <div class="feature-strip">
-                <span>log-spectrum</span><span>chroma</span><span>sparse pursuit</span><span>MusicXML</span>
+                <span>log-spectrum</span><span>chroma</span><span>NNLS + beam search</span><span>MusicXML</span>
               </div>
             </v-card>
 
@@ -91,7 +97,7 @@
                 <v-card-text class="d-flex flex-wrap align-center ga-4 pa-5">
                   <div>
                     <div class="eyebrow">RESULT / {{ result.jobId.slice(0, 8) }}</div>
-                    <div class="text-h5 font-weight-bold mt-1">{{ result.summary.eventCount }} notes across {{ result.summary.slotCount }} slots</div>
+                    <div class="text-h5 font-weight-bold mt-1">{{ result.summary.eventCount }} events across {{ result.summary.slotCount }} slots</div>
                   </div>
                   <v-spacer />
                   <div class="stat"><small>DURATION</small><strong>{{ result.summary.durationSeconds }}s</strong></div>
@@ -136,7 +142,7 @@
                       <div class="slot-index">{{ slot.slot }}</div>
                       <div class="slot-events">
                         <div v-for="event in slot.events" :key="`${event.instrument}-${event.midi}`" class="event-pill">
-                          <strong>{{ event.instrument }}</strong><span>{{ event.note }}</span><small>{{ event.dynamic }}</small>
+                          <strong>{{ event.instrument }} {{ event.player }}{{ event.tied ? '（継続）' : '' }}</strong><span>{{ event.note }}</span><small>{{ event.dynamic }}</small>
                         </div>
                       </div>
                     </div>
@@ -153,11 +159,11 @@
 
 <script setup lang="ts">
 import axios from 'axios'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import ScoreView from './components/ScoreView.vue'
+import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
+const ScoreView = defineAsyncComponent(() => import('./components/ScoreView.vue'))
 
 interface Inventory { sampleCount: number; instrumentCount: number; instruments: string[] }
-interface EventItem { slot: number; instrument: string; note: string; midi: number; dynamic: string; gain: number }
+interface EventItem { tied: boolean; player: number; slot: number; instrument: string; note: string; midi: number; dynamic: string; gain: number }
 interface Result {
   jobId: string; audioBase64: string; audioMime: string; musicXml: string; events: EventItem[]
   summary: { eventCount: number; slotCount: number; durationSeconds: number; subdivision: number; meanResidual: number }
@@ -174,6 +180,10 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const tempo = ref(120)
 const subdivision = ref(8)
 const maxVoices = ref(4)
+const players = ref(1)
+const beamWidth = ref(4)
+const beatsPerBar = ref(4)
+const enforceRanges = ref(false)
 const sparsity = ref(0.025)
 const continuity = ref(0.04)
 
@@ -186,20 +196,23 @@ const slots = computed(() => {
 })
 
 onMounted(async () => {
-  try { inventory.value = (await axios.get('/api/inventory')).data }
+  try {
+    inventory.value = (await axios.get('/api/inventory')).data
+    if (!inventory.value?.sampleCount) error.value = '使用可能な音源がありません。音源一覧をご確認ください。'
+  }
   catch { error.value = 'サーバの音源ライブラリを確認できませんでした。' }
 })
 onBeforeUnmount(() => { if (targetUrl.value) URL.revokeObjectURL(targetUrl.value) })
 
 function setFile(file?: File) {
   dragging.value = false
-  if (!file) return
+  if (!file || working.value) return
   if (!file.name.toLowerCase().endsWith('.wav')) { error.value = '現在の入力形式はWAVのみです。'; return }
   if (targetUrl.value) URL.revokeObjectURL(targetUrl.value)
   targetFile.value = file
   targetUrl.value = URL.createObjectURL(file)
   result.value = null
-  error.value = ''
+  if (inventory.value?.sampleCount) error.value = ''
 }
 function onDrop(event: DragEvent) { setFile(event.dataTransfer?.files?.[0]) }
 function onPick(event: Event) { setFile((event.target as HTMLInputElement).files?.[0]) }
@@ -221,6 +234,8 @@ async function orchestrate() {
     const audioBase64 = await fileAsBase64(targetFile.value)
     const response = await axios.post('/api/orchestrate', {
       audioBase64, tempo: tempo.value, subdivision: subdivision.value,
+      beatsPerBar: beatsPerBar.value, playersPerInstrument: players.value,
+      beamWidth: beamWidth.value, enforceRanges: enforceRanges.value,
       maxVoices: maxVoices.value, sparsity: sparsity.value, continuity: continuity.value,
     }, { timeout: 10 * 60 * 1000 })
     result.value = response.data
