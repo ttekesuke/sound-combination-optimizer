@@ -7,6 +7,7 @@ using FFTW
 using JSON3
 using LinearAlgebra
 using Statistics
+using SHA
 using UUIDs
 using WAV
 

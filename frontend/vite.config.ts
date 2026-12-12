@@ -8,9 +8,9 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   define: { global: 'window' },
   server: {
-    host: true,
+    host: "127.0.0.1",
     port: 5173,
     strictPort: true,
-    proxy: { '/api': { target: process.env.VITE_API_TARGET ?? 'http://api:9111', changeOrigin: true } },
+    proxy: { '/api': { target: process.env.VITE_API_TARGET ?? 'http://127.0.0.1:9111', changeOrigin: true } },
   },
 })

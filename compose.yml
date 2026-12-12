@@ -6,6 +6,9 @@ services:
     environment:
       HOST: 0.0.0.0
       PORT: 9111
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-40}
+      MAX_AUDIO_SECONDS: ${MAX_AUDIO_SECONDS:-600}
+      JULIA_NUM_THREADS: ${JULIA_NUM_THREADS:-2}
       SOUND_LIBRARY_MANIFEST: /app/data/library/manifest.csv
     volumes:
       - ./data/library:/app/data/library

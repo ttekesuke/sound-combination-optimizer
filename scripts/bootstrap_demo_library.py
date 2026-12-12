@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import math
 import struct
 import wave
@@ -19,7 +20,7 @@ INSTRUMENTS = {
     "violin": [1.0, 0.50, 0.32, 0.20, 0.12, 0.08],
     "cello": [1.0, 0.38, 0.20, 0.13, 0.08],
 }
-MIDIS = range(48, 85, 4)
+MIDIS = range(48, 85)
 
 
 def synthesize(midi: int, harmonics: list[float], duration: float = 1.1) -> list[float]:
@@ -44,10 +45,17 @@ def note_name(midi: int) -> str:
 
 def main() -> None:
     LIBRARY.mkdir(parents=True, exist_ok=True)
-    existing = list(LIBRARY.glob("demo_*.wav"))
-    if existing and MANIFEST.exists():
-        print(f"Demo library already exists ({len(existing)} samples).")
-        return
+    if MANIFEST.exists():
+        with MANIFEST.open(encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.DictReader(f))
+        # Never replace a user catalog, even when its audio mount is missing.
+        if not rows or any(row.get("source") != "synthetic-demo" for row in rows):
+            print("Keeping existing non-demo manifest.")
+            return
+        if len(rows) == len(INSTRUMENTS) * len(MIDIS) and all(
+            (LIBRARY / row["path"]).is_file() for row in rows
+        ):
+            return
     rows = []
     for instrument, harmonics in INSTRUMENTS.items():
         for midi in MIDIS:
@@ -60,10 +68,12 @@ def main() -> None:
                 output.setframerate(RATE)
                 output.writeframes(b"".join(struct.pack("<h", max(-32767, min(32767, int(x * 32767)))) for x in samples))
             rows.append([filename, instrument, name, midi, "mf", "normal", "synthetic-demo"])
-    with MANIFEST.open("w", newline="", encoding="utf-8") as output:
+    tmp = MANIFEST.with_suffix(".csv.tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as output:
         writer = csv.writer(output, lineterminator="\n")
         writer.writerow(["path", "instrument", "note", "midi", "dynamic", "technique", "source"])
         writer.writerows(rows)
+    os.replace(tmp, MANIFEST)
     print(f"Created {len(rows)} demo samples in {LIBRARY}")
 
 

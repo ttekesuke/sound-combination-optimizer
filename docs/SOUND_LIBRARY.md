@@ -31,3 +31,7 @@ Review the manifest and filenames after importing. Source naming is not a stable
 ## Large/private storage
 
 For an archive that you control, set either `SOUND_LIBRARY_URL` or `GOOGLE_DRIVE_FILE_ID`, install `scripts/requirements.txt`, and run `scripts/fetch_library.py`. Then pass the downloaded archive to `import_philharmonia.py`. Keep credentials and restricted URLs in `.env`, never in Git.
+
+The demo uses 37 chromatic pitches (MIDI 48–84) for each of four synthetic timbres. These intentionally include pitches outside typical playing ranges. Enable the range filter to restrict them. Startup preserves custom manifests, including those with temporarily missing files. To restore a demo, first move your existing manifest and library to a separate location.
+
+The importer expects a final technique such as normal or arco-normal. Unknown techniques are skipped. An empty import fails and preserves the existing manifest. A successful import replaces it, so use a separate --output directory to stage a new collection. Set SOUND_LIBRARY_MANIFEST in the API process to select a staged manifest. For Docker, mount the chosen directory at /app/data/library. The Python downloader reads shell environment variables or command-line arguments. It does not load .env automatically.

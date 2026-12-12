@@ -1,40 +1,78 @@
-function _apply_fades!(signal::Vector{Float64}, sample_rate::Int)
-  fade = min(length(signal) ÷ 2, max(1, round(Int, 0.012 * sample_rate)))
-  for index in 1:fade
-    factor = (index - 1) / max(fade - 1, 1)
-    signal[index] *= factor
-    signal[end - index + 1] *= factor
+function source_audio!(cache, i, inventory)
+  get!(cache, i) do
+    length(cache) >= 128 && delete!(cache, first(keys(cache)))
+    first(load_audio(inventory[i].entry.path; target_rate = ANALYSIS_RATE))
   end
-  return signal
 end
 
-function synthesize(events::Vector{OrchestrationEvent}, inventory::Vector{IndexedSample}, sample_rate::Int, duration::Float64)
-  output = zeros(max(1, ceil(Int, duration * sample_rate)))
-  cache = Dict{Int,Vector{Float64}}()
-  for event in events
-    source = get!(cache, event.sample_index) do
-      signal, _ = load_audio(inventory[event.sample_index].entry.path; target_rate=sample_rate)
-      signal
+function voice_clip(source, n, sustain)
+  y = zeros(n)
+  k = min(n, length(source))
+  y[1:k] .= @view source[1:k]
+  if sustain && n > k && k >= 64
+    # Overlap the middle of the note, avoiding attack and release.
+    lo, hi = k÷4, 3k÷4
+    overlap = min(k÷8, round(Int, 0.025ANALYSIS_RATE))
+    cursor = hi
+    while cursor < n
+      for j in 1:overlap
+        t = j/overlap
+        p = cursor-overlap+j
+        y[p] = (1-t)*y[p]+t*source[lo+j]
+      end
+      take = min(n-cursor, hi-lo-overlap)
+      copyto!(y, cursor+1, source, lo+overlap+1, take)
+      cursor += take
     end
-    wanted = max(1, round(Int, event.duration * sample_rate))
-    clip = copy(source[1:min(length(source), wanted)])
-    _apply_fades!(clip, sample_rate)
-    start_index = round(Int, event.onset * sample_rate) + 1
-    end_index = min(length(output), start_index + length(clip) - 1)
-    end_index < start_index && continue
-    output[start_index:end_index] .+= event.gain .* clip[1:end_index-start_index+1]
   end
-  peak = maximum(abs, output; init=0.0)
-  peak > 0.98 && (output .*= 0.98 / peak)
-  return output
+  fade = min(n÷2, round(Int, 0.003ANALYSIS_RATE))
+  for j in 1:fade
+    y[j] *= (j-1)/fade
+    y[end-j+1] *= (j-1)/fade
+  end
+  y
 end
 
-function wav_base64(signal::Vector{Float64}, sample_rate::Int)
-  path = tempname() * ".wav"
-  try
-    wavwrite(signal, path; Fs=sample_rate, nbits=16)
-    return base64encode(read(path))
-  finally
-    rm(path; force=true)
+function synthesize(events, inventory, segments, cache)
+  bounds = [0; cumsum(length.(segments))]
+  output = zeros(last(bounds))
+  groups = Vector{Vector{OrchestrationEvent}}()
+  active = Dict{Tuple{Int,Int},Int}()
+  for e in events
+    key = (e.sample_index, e.lane)
+    if !e.tied
+      push!(groups, OrchestrationEvent[])
+      active[key] = length(groups)
+    end
+    push!(groups[active[key]], e)
   end
+  for group in groups
+    e = first(group)
+    offset = bounds[e.slot]
+    n = bounds[last(group).slot+1]-offset
+    source = source_audio!(cache, e.sample_index, inventory)
+    y = voice_clip(source, n, length(group)>1)
+    prev = e.gain
+    for note in group
+      r = (bounds[note.slot]-offset+1):(bounds[note.slot+1]-offset)
+      part = @view y[r]
+      desired = note.gain*inventory[note.sample_index].feature.rms
+      gain = min(4note.gain, desired/max(rms_level(part), eps()))
+      ramp = note.tied ? min(length(r), 220) : 0
+      for j in eachindex(part)
+        part[j] *= j <= ramp ? prev+(gain-prev)*j/ramp : gain
+      end
+      prev = gain
+    end
+    @views output[(offset+1):(offset+n)] .+= y
+  end
+  peak = maximum(abs, output; init = 0.0)
+  peak > 0.98 && (output .*= 0.98/peak)
+  output
+end
+
+function wav_base64(signal, sample_rate)
+  io = IOBuffer()
+  wavwrite(signal, io; Fs = sample_rate, nbits = 16, compression = WAV.WAVE_FORMAT_PCM)
+  base64encode(take!(io))
 end
